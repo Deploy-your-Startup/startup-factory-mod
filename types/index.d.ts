@@ -37,8 +37,62 @@ export type Board = {
   error?: string
 }
 
+export type RunArtifact = {
+  id: string
+  kind: string
+  label: string
+  path?: string
+  url?: string
+  pairId?: string
+  side?: 'before' | 'after'
+  viewport?: { width: number; height: number }
+  round?: number
+  revision?: string
+  mime?: string
+}
+
+export type RunStage = {
+  id: string
+  label: string
+  round: number | null
+  status: string
+  startedAt: string | null
+  finishedAt: string | null
+  inputs: string[]
+  outputs: string[]
+  reason: string | null
+}
+
+export type SprowiRun = {
+  id: string
+  project: string
+  task: string | null
+  kind: string
+  status: string
+  directory: string
+  baseCommit: string | null
+  engine: string | null
+  model: string | null
+  startedAt: string | null
+  updatedAt: string | null
+  finishedAt: string | null
+  stages: RunStage[]
+  artifacts: RunArtifact[]
+}
+
+export type RunBoard = {
+  root: string | null
+  pollingRoot: string | null
+  isLoading: boolean
+  error?: string
+  runs: SprowiRun[]
+  isOpen: boolean
+  selectedRun: string | null
+  selectedStage: string | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    'startup-factory': { board: Board }
+    'startup-factory': { board: Board; runs: RunBoard }
   }
 }

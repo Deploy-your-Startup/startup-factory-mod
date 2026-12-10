@@ -9,6 +9,9 @@ A Claude Code mod that turns a factory workspace into a live dashboard: one pane
 - **Status line**: `🏭 5/10 live · 2 dirty · ⚠ 1 down`
 - Git is re-read every 2 minutes and after each Claude turn; website and cluster
   checks run on open and with the **⚡ Checks** button
+- **Sprowi runs**: recent implementations and baseline checks, with each round's
+  stage, result and evidence. Run history refreshes every five seconds,
+  independently of cluster and website checks.
 - **Widget**: minimized in the desktop app, the pane shrinks to the numbers alone
 - **Factory look**: in the desktop and mobile apps a factory workspace is painted in
   brushed steel and safety orange, in light and dark mode, over a faint factory floor
@@ -53,6 +56,23 @@ when none is configured). Startups sharing a cluster need separate contexts with
 their own namespaces. Only Ready pods and completed jobs count as healthy; an
 empty namespace is shown as needing attention.
 
+## Inspect a Sprowi run
+
+Open **Sprowi runs** in `/factory` and choose a run and stage. **Rein** lists the
+stage's inputs and **Raus** lists its outputs. Select a different round to see
+its own results and screenshot pairs. Earlier runs with a legacy result file
+still appear with their available artifacts.
+
+The desktop app on a compatible engine (tested on Claude Code 2.1.341) and
+terminals with graphics support can draw the local PNG captures inline. **Open comparison** opens the local HTML report at the
+screenshot pair. **Open stage in report** opens the relevant stage. Use the
+report on other surfaces and for captures too large for the pane.
+Use **Copy report path** to locate the file on the engine host.
+
+The inspector reads up to 30 local records with
+`node sprowi/cli.mjs runs --json`. Use a Factory version that provides the
+`runs` command and a local Node installation. Starting, retrying and publishing runs use the Sprowi CLI.
+
 ## Develop
 
 ```bash
@@ -62,6 +82,11 @@ claude plugin test .
 
 `tsc -p .` type-checks once Claude Code has loaded the mod (it writes
 `.claude-plugin/types/`).
+
+The engine tests exercise both run selection and the stage evidence controls,
+live updates while the portfolio's probes remain idle, and older run artifacts.
+They check the terminal image nodes and report destinations. A graphics-capable
+terminal and an actual browser are needed to see the rendered evidence.
 
 The look needs an engine that has `$.theme` (Claude Code 2.1.325 has it, 2.1.311 does
 not). On an older engine the dashboard loads without it, and `claude plugin test .`
