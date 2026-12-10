@@ -3,6 +3,7 @@ import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
 import type { Board, Cluster, Project, Site } from '../types'
 import { makeColors } from './make-colors.js'
+import { readRunBoard, renderRunPanel, startRunPolling, toggleRuns } from './runs'
 import { FACTORY_SCENE, SCENE, SCENE_ALT } from './scene'
 
 const PANE = 'startup-factory'
@@ -312,9 +313,10 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     await $.command.register({
       name: 'factory',
-      description: 'Open the startup factory dashboard (all startups and their state)',
+      description: 'Open the startup factory dashboard (startups and Sprowi runs)',
     })
-    if ((await findRoot($)) !== null) {
+    const root = await findRoot($)
+    if (root !== null) {
       if (options.theme !== false) {
         const unpainted = FACTORY_PROBLEMS.find(line => line.startsWith("Desktop won't paint"))
         if (unpainted !== undefined) $.ui.toast(unpainted)
@@ -324,6 +326,7 @@ export const register: Register = (on, options) => {
       }
       void $.ui.open({ id: PANE, title: TITLE })
       quietly(refresh($).then(() => runChecks($)))
+      quietly(startRunPolling($, root))
       $.clock.every(GIT_EVERY_MS, () => quietly(refresh($)))
     }
     return started
@@ -332,6 +335,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'factory' }, async $ => {
     await $.ui.open({ id: PANE, title: TITLE })
     quietly(refresh($).then(() => runChecks($)))
+    quietly(findRoot($).then(root => root ? startRunPolling($, root) : undefined))
     return { text: 'Startup factory dashboard opened.' }
   })
 
@@ -516,6 +520,9 @@ export const register: Register = (on, options) => {
       )
     }
 
+    const runBoard = await readRunBoard($)
+    const runPanel = runBoard.isOpen ? await renderRunPanel($, e, runBoard, width) : null
+
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
@@ -527,27 +534,43 @@ export const register: Register = (on, options) => {
           </Text>
         </Box>
 
-        <Box flexDirection="row" gap={1}>
-          {tile('t-live', live.length, 'live', 'success')}
-          {tile('t-build', building.length, 'building', 'suggestion')}
-          {tile('t-dirty', dirty, 'dirty', 'warning')}
-          {tile('t-issues', issues, 'issues', 'error')}
+        <Box flexDirection="row" gap={1} flexWrap="wrap" marginBottom={1}>
+          <Button
+            key="sprowi-runs"
+            label={runBoard.isOpen ? '← Portfolio' : 'Sprowi runs'}
+            onPress={async () => toggleRuns($, b.root ?? runBoard.root ?? await findRoot($))}
+          />
+          {!runBoard.isOpen && runBoard.runs[0] && (
+            <Text dimColor wrap="truncate-end">
+              {runBoard.runs[0].project} · {runBoard.runs[0].status}
+            </Text>
+          )}
         </Box>
 
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" label="↻ Refresh" onPress={() => void refresh($)} />
-          <Button key="clusters" label="⚡ Checks" onPress={() => void runChecks($)} />
-        </Box>
+        {runPanel}
+        {!runBoard.isOpen && <Box flexDirection="column">
+          <Box flexDirection="row" gap={1}>
+            {tile('t-live', live.length, 'live', 'success')}
+            {tile('t-build', building.length, 'building', 'suggestion')}
+            {tile('t-dirty', dirty, 'dirty', 'warning')}
+            {tile('t-issues', issues, 'issues', 'error')}
+          </Box>
 
-        {b.error && <Text color="error">{b.error}</Text>}
-        {b.projects.length === 0 && !b.error && <Text dimColor>Reading registry…</Text>}
+          <Box flexDirection="row" gap={1} marginTop={1}>
+            <Button key="refresh" label="↻ Refresh" onPress={() => void refresh($)} />
+            <Button key="clusters" label="⚡ Checks" onPress={() => void runChecks($)} />
+          </Box>
 
-        {live.length > 0 && heading('🚀', 'Live', `${live.length}/${startups.length}`)}
-        {live.map(card)}
-        {building.length > 0 && heading('🧪', 'Building', String(building.length))}
-        {building.map(line)}
-        {tooling.length > 0 && heading('🛠', 'Tooling', String(tooling.length))}
-        {tooling.map(line)}
+          {b.error && <Text color="error">{b.error}</Text>}
+          {b.projects.length === 0 && !b.error && <Text dimColor>Reading registry…</Text>}
+
+          {live.length > 0 && heading('🚀', 'Live', `${live.length}/${startups.length}`)}
+          {live.map(card)}
+          {building.length > 0 && heading('🧪', 'Building', String(building.length))}
+          {building.map(line)}
+          {tooling.length > 0 && heading('🛠', 'Tooling', String(tooling.length))}
+          {tooling.map(line)}
+        </Box>}
       </Box>
     )
   })

@@ -1,7 +1,7 @@
 {
   "name": "startup-factory",
-  "version": "0.3.0",
-  "description": "Live dashboard of every startup and tooling repo in the startup-factory registry, with a factory look for the desktop and mobile apps",
+  "version": "0.4.0",
+  "description": "Live dashboard for the Startup Factory registry, with a Sprowi run inspector and a factory look for desktop and mobile",
   "author": {
     "name": "Philipp Lein"
   },
