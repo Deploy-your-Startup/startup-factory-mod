@@ -155,6 +155,12 @@ test('Sprowi stages, local report links and screenshot evidence update without a
     throw new Error('Unexpected process: ' + e.argv.join(' '))
   })
 
+  on('ui.render', { component: 'Pane', requestId: 'native-image-probe' }, ($, e) => {
+    const { Box } = $.ui.resolve(e)
+    const { Image } = $.ui.resolve(e) as { Image?: ElementConstructor<ImageProps> }
+    return <Box>{Image && <Image source={{ png: PNG }} columns={10} rows={5} alt="Probe" />}</Box>
+  })
+
   await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
   await clock.settle()
   const desktop = await $.ui.mount({ plugin: 'startup-factory', surface: 'desktop', ...PANE, props: PROPS })
@@ -196,11 +202,6 @@ test('Sprowi stages, local report links and screenshot evidence update without a
   await desktop.press({ key: 'stage:2/verify-2' })
   expect(await desktop.find({ type: 'Text', text: 'Before · 800×600' })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: 'After · 800×600' })).toBeDefined()
-  on('ui.render', { component: 'Pane', requestId: 'native-image-probe' }, ($, e) => {
-    const { Box } = $.ui.resolve(e)
-    const { Image } = $.ui.resolve(e) as { Image?: ElementConstructor<ImageProps> }
-    return <Box>{Image && <Image source={{ png: PNG }} columns={10} rows={5} alt="Probe" />}</Box>
-  })
   const imageProbe = await $.ui.mount({
     plugin: 'startup-factory', surface: 'desktop', component: 'Pane', requestId: 'native-image-probe', props: PROPS,
   })
