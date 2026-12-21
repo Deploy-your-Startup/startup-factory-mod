@@ -1,6 +1,6 @@
 {
   "name": "startup-factory",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Live dashboard of every startup and tooling repo in the startup-factory registry, with a factory look for the desktop and mobile apps",
   "author": {
     "name": "Philipp Lein"
@@ -11,7 +11,7 @@
     "theme": {
       "type": "boolean",
       "title": "Factory look",
-      "description": "Paint factory workspaces in the Startup Factory theme (steel, safety orange, blueprint grid) in the desktop and mobile apps",
+      "description": "Paint factory workspaces in the Startup Factory theme (anthracite, warm yellow, isometric factory hall) in the desktop and mobile apps",
       "default": true
     }
   }

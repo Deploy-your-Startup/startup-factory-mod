@@ -3,7 +3,9 @@
 Claude Code mod (function-hooks plugin) that renders the startup-factory dashboard.
 
 - `hooks/register.tsx` — the hooks module: registry parsing, git/kubectl/http checks, the `Pane` render, the factory look
-- `hooks/scene.ts` — the factory-floor backdrop, one generated SVG; keep it faint and nearly still
+- `hooks/line.ts` — reads the stations of a `factory.yaml`'s feature workflow, or falls back to the standard line
+- `hooks/hall.ts` — the isometric hall and the small works, as SVG; follows Factory Hub's `hall.mjs` and its ADR 0005
+- `hooks/scene.ts` — the hall as backdrop, one generated SVG; keep it faint and still
 - `hooks/make-colors.*` — palette builder copied unchanged from Claude Code's `plugin-authoring` skill; never edit
 - `types/index.d.ts` — the `$.state` contract (`startup-factory.board`)
 - `hooks/*.test.tsx` — tests run by `claude plugin test .`
@@ -11,6 +13,8 @@ Claude Code mod (function-hooks plugin) that renders the startup-factory dashboa
 
 ## Rules
 
+- Color is for signals. Draw activity (lit lamps, smoke, a moving belt) only for something
+  the dashboard has read; never invent runs or numbers.
 - Test through the engine with
   `claude-code/testing` (`$.ui.mount` the Pane, answer `fs`, `process.run`,
   `http.fetch` beneath the plugin).

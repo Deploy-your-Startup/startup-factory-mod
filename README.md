@@ -2,19 +2,28 @@
 
 A Claude Code mod that turns a factory workspace into a live dashboard: one pane with every startup and tooling repo from `projects.yaml`.
 
-- **Tiles**: live, in progress, dirty checkouts, problems
-- **Cards for live startups**: website status and response time (`url:`), pod health
-  from `kubectl --context <kubectl_context>`, git branch / dirty / ahead / behind,
-  last commit; border and badge colored by health (`LIVE` / `CHECK` / `DOWN`)
-- **Status line**: `🏭 5/10 live · 2 dirty · ⚠ 1 down`
+- **The hall**: your production line as the isometric factory hall of
+  [the AI factory page](https://deploy-your-startup.com/ai-factory/), read from the
+  `feature` workflow of the workspace's `factory.yaml`: every station in order, who
+  works there (human, AI, both or a machine) and the rework loop. Without stations in
+  that file it shows the standard line and says so. It shows the line, not a run: no
+  lamp is lit and nothing moves on the belt.
+- **One small works per startup**, problems first. The lamp is its health (green live,
+  yellow to check, red down); lit windows and smoke mean it is deployed and not down. Beside it: website
+  status and response time (`url:`), ready pods from `kubectl --context
+  <kubectl_context>`, git branch, last commit, changed files, ahead and behind
+- **Tooling** repositories stay folded behind a button that says how many need a look
+- **Status line**: `Factory 5/10 live · 2 dirty · 1 down`
 - Git is re-read every 2 minutes and after each Claude turn; website and cluster
-  checks run on open and with the **⚡ Checks** button
+  checks run on open and with the **Run checks** button
 - **Widget**: minimized in the desktop app, the pane shrinks to the numbers alone
 - **Factory look**: in the desktop and mobile apps a factory workspace is painted in
-  brushed steel and safety orange, in light and dark mode, over a faint factory floor
-  (`hooks/scene.ts`): a works skyline with chimneys, a conveyor and gears on a
-  blueprint grid. Slow chimney smoke is the only thing that moves. Turn it
+  matte anthracite and warm yellow (warm grey in light mode), over a large, faint and
+  still factory hall (`hooks/scene.ts`), with tool calls in a monospaced face. Turn it
   off with the mod's `theme` option. The terminal and editors keep their own look.
+
+The terminal draws no pictures: there the line is one row of station names and each
+startup has a colored dot.
 
 The pane opens by itself in a session started in a factory workspace: a folder with a
 `projects.yaml`, or a repository up to four levels beneath one, such as
@@ -62,6 +71,9 @@ claude plugin test .
 
 `tsc -p .` type-checks once Claude Code has loaded the mod (it writes
 `.claude-plugin/types/`).
+
+`hooks/hall.ts` draws the same hall as Factory Hub's `static/vendor/dys/hall.mjs`. When
+the hall changes there, carry the change over.
 
 The look needs an engine that has `$.theme` (Claude Code 2.1.325 has it, 2.1.311 does
 not). On an older engine the dashboard loads without it, and `claude plugin test .`

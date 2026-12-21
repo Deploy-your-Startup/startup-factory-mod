@@ -29,11 +29,20 @@ export type Project = {
   site: Site
 }
 
+export type Crew = 'human' | 'ai' | 'pair' | 'machine'
+export type Icon = 'draft' | 'scan' | 'stamp' | 'build' | 'flask' | 'lens' | 'shield' | 'wrench' | 'launch' | 'package'
+
+export type Station = { id: string; name: string; crew: Crew; icon: Icon; isBranch: boolean }
+
+export type Line = { source: 'factory.yaml' | 'standard'; stations: Station[] }
+
 export type Board = {
   root: string | null
   projects: Project[]
   refreshedAt: number | null
   isBusy: boolean
+  line?: Line
+  isToolingOpen?: boolean
   error?: string
 }
 
