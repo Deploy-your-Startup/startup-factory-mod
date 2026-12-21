@@ -88,6 +88,7 @@ test('shared-cluster cards check their own contexts and report readiness', async
   on('ui.status', () => ({ value: undefined }))
   const checked = new Set<string>()
   on('process.run', (_, e) => {
+    if (e.argv[0] === 'startup') return { value: { ...RUN, exitCode: 1, stdout: '', stderr: 'Error: No local Hub' } }
     expect(e.argv[0]).toBe('kubectl')
     expect(e.argv).not.toContain('-A')
     expect(e.argv.slice(3)).toEqual(['get', 'pods', '-o', 'json'])
@@ -239,30 +240,6 @@ test('the backdrop is the factory floor, drawn where a look draws', async ($, on
   await other.unmount()
 })
 
-const FACTORY_YAML = `# Shared defaults
-version: 1
-workflows:
-  maintenance:
-    stations:
-      sweep: {}
-  feature:
-    limits:
-      rework: 3
-    stations:
-      specify:
-        crew: human
-      plan_review: {}
-      approval: {}
-      implement:
-        agent_turns: 60
-        instructions: |
-          review: this is prose, not a station
-      security-audit: {role: review, crew: machine}
-      rework: {}
-      result: {}
-      stop: {}
-`
-
 function answerWorkspace(on: On, files: Record<string, string>, isOnline = () => true) {
   mock.clock(on, { now: 1_000 })
   on('session.root', () => ({ value: ROOT }))
@@ -277,33 +254,6 @@ function answerWorkspace(on: On, files: Record<string, string>, isOnline = () =>
   on('process.run', (_, e) => ({ value: run(e.argv.join(' ')) }))
 }
 const DOCK = { title: 'Startup Factory', isFocused: false, bodyColumns: 60, placement: 'dock' } as never
-
-test('GIVEN a factory.yaml WHEN the pane opens THEN its own line is drawn, station by station', async ($, on) => {
-  answerWorkspace(on, { [`${ROOT}/projects.yaml`]: REGISTRY, [`${ROOT}/factory.yaml`]: FACTORY_YAML })
-
-  const desktop = await $.ui.mount({ plugin: 'startup-factory', surface: 'desktop', ...PANE, props: DOCK })
-  await desktop.press({ key: 'refresh' })
-  const hall = await desktop.find({ type: 'Svg' })
-  expect(hall?.props.alt).toBe(
-    'Factory hall with the line Brief, Plan review, Approve, Build, Security audit, Handoff; Rework beside the belt',
-  )
-  expect(String(hall?.props.source)).toMatch(/^<svg .*SECURITY<.*AUDIT<.*<\/svg>$/)
-  expect(await desktop.find({ type: 'Text', text: /Line from factory\.yaml · you work at Brief and Approve/ })).toBeDefined()
-  await desktop.unmount()
-
-  const terminal = await $.ui.mount({ plugin: 'startup-factory', surface: 'terminal', ...PANE, props: DOCK })
-  expect(await terminal.find({ type: 'Svg' })).toBeUndefined()
-  expect(await terminal.find({ type: 'Text', text: /Brief → Plan review → Approve → Build → Security audit → Handoff/ })).toBeDefined()
-  await terminal.unmount()
-})
-
-test('GIVEN no factory.yaml WHEN the pane opens THEN the hall is labelled as the standard line', async ($, on) => {
-  answerWorkspace(on, { [`${ROOT}/projects.yaml`]: REGISTRY })
-  const ui = await $.ui.mount({ plugin: 'startup-factory', surface: 'desktop', ...PANE, props: DOCK })
-  await ui.press({ key: 'refresh' })
-  expect(await ui.find({ type: 'Text', text: /^Standard line/ })).toBeDefined()
-  await ui.unmount()
-})
 
 test('GIVEN tooling repositories WHEN the pane opens THEN they stay folded until asked for', async ($, on) => {
   answerWorkspace(on, { [`${ROOT}/projects.yaml`]: REGISTRY })

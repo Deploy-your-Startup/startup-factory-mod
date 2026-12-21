@@ -20,7 +20,7 @@ const NIGHT =
 
 function draw(): string {
   // Names would be words behind words: the hall stands here unlettered.
-  const stations = STANDARD_LINE.stations.map(station => ({ ...station, name: '' }))
+  const stations = STANDARD_LINE.map(station => ({ ...station, name: '' }))
   const { markup } = hall(stations, 900)
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" preserveAspectRatio="xMidYMid slice">`,
