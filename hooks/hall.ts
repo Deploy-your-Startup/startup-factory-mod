@@ -64,11 +64,13 @@ function painted(name: string): string[] {
     if (last !== undefined && `${last} ${word}`.length <= 8) lines[lines.length - 1] = `${last} ${word}`
     else lines.push(word)
   }
+  // A name cut after two lines does not end on its joining sign.
+  if (lines[1]?.endsWith(' &')) lines[1] = lines[1].slice(0, -2)
   return lines.slice(0, 2).map(line => (line.length > 9 ? `${line.slice(0, 8)}…` : line))
 }
 
 const STEP = 112
-const BRANCH_Y = 122
+const BRANCH_Y = 106
 const placeOf = (index: number) => 40 + index * STEP
 
 function machine(station: Station, X: number, Y: number): string {
@@ -85,27 +87,47 @@ function machine(station: Station, X: number, Y: number): string {
   const words = painted(station.name)
     .map((line, index) => `<text class="word" y="${index * 17}">${escape(line)}</text>`)
     .join('')
+  const [glowX, glowY] = iso([X, Y])
   return [
+    `<g class="station ${station.status ?? 'idle'}"><ellipse class="glow" cx="${n(glowX)}" cy="${n(glowY + 6)}" rx="${station.isBranch ? 70 : 90}" ry="${station.isBranch ? 36 : 46}"/>`,
     box(X - w / 2, X + w / 2, Y - d / 2, Y + d / 2, 0, h, ['cell-t', 'cell-l', 'cell-r']),
     `<g transform="${onFloor(X, Y, h, station.isBranch ? 1.05 : 1.35)} translate(-12 -12)"><path class="paint" d="${ICONS[station.icon]}"/></g>`,
     tower,
     `<path class="pole" d="M${n(lampX)} ${n(lampY)}v-20"/><circle class="lamp" cx="${n(lampX)}" cy="${n(lampY - 22)}" r="3.6"/>`,
     CREW_MARKS[station.crew](crewX, crewY),
-    `<g transform="${onFloor(X - w / 2, Y + (station.isBranch ? 42 : 84))}">${words}</g>`,
+    `<g transform="${onFloor(X - w / 2, Y + (station.isBranch ? 42 : 84))}">${words}</g></g>`,
+  ].join('')
+}
+
+// The rocket every order builds. Its parts are the evidence so far: a dashed
+// plan, the hull once built, fins once checked, the nose once reviewed.
+export type Workpiece = { station: string; parts: Array<'hull' | 'fins' | 'nose'>; isFlying: boolean }
+
+function rocket({ parts, isFlying }: Workpiece, X: number, Y: number, Z: number): string {
+  const [x, y] = iso([X, Y, Z])
+  const has = (part: Workpiece['parts'][number]) => parts.includes(part)
+  return [
+    `<g transform="translate(${n(x)} ${n(y)}) scale(${isFlying ? 1.35 : 0.9})"><g class="rocket${isFlying ? ' flying' : ''}">`,
+    isFlying ? '<path class="fire" d="M-8 -5Q-10 10 0 34Q10 10 8 -5Z"/>' : '',
+    '<path class="plan" d="M0 -64C7 -56 10 -49 10 -44L10 -24L19 -6L10 -10L8 -4L-8 -4L-10 -10L-19 -6L-10 -24L-10 -44C-10 -49 -7 -56 0 -64Z"/>',
+    has('fins') ? '<path class="trim" d="M-10 -24L-19 -6L-10 -10ZM10 -24L19 -6L10 -10Z"/>' : '',
+    has('hull') ? '<path class="hull" d="M-10 -44.5H10V-10L8 -4H-8L-10 -10Z"/><path class="trim" d="M-10 -28H10V-25.5H-10Z"/>' : '',
+    has('nose') ? '<path class="trim" d="M0 -64C7 -56 10 -49 10 -44H-10C-10 -49 -7 -56 0 -64Z"/><circle class="port" cy="-35" r="4"/>' : '',
+    '</g></g>',
   ].join('')
 }
 
 type Hall = { markup: string; left: number; top: number; width: number; height: number }
 
 /** The hall of a line; `apron` is how much bare floor runs on around it. */
-export function hall(stations: Station[], apron = 0): Hall {
+export function hall(stations: Station[], apron = 0, workpiece?: Workpiece): Hall {
   const spine = stations.filter(station => !station.isBranch)
   const branches = stations.filter(station => station.isBranch)
   const last = placeOf(Math.max(0, spine.length - 1))
   const L = -30 - apron
   const R = last + 74 + apron
   const back = -112
-  const front = (branches.length > 0 ? BRANCH_Y + 58 : 96) + apron
+  const front = (branches.length > 0 ? BRANCH_Y + 50 : 92) + apron
 
   // Rework stands under the checks that send work back and the build it returns to.
   const indexOf = (icon: Icon) => spine.findIndex(station => station.icon === icon)
@@ -132,6 +154,17 @@ export function hall(stations: Station[], apron = 0): Hall {
   const right = iso([R, back - 8])[0] + 4
   const top = iso([L, back - 8, 84])[1] - 4
   const bottom = iso([R, front, -14])[1] + 4
+  const spineAt = spine.findIndex(station => station.id === workpiece?.station)
+  const branchIndex = branches.findIndex(station => station.id === workpiece?.station)
+  const isBusy = stations.some(station => station.status === 'running')
+  const cargo =
+    workpiece === undefined || (spineAt < 0 && branchIndex < 0)
+      ? ''
+      : spineAt < 0
+        ? rocket(workpiece, branchAt(branchIndex) - 40, BRANCH_Y + 26, 0)
+        : workpiece.isFlying
+          ? rocket(workpiece, placeOf(spineAt), -44, 6)
+          : rocket(workpiece, placeOf(spineAt) - 24, 12, 2)
   const beltStart = -30 - apron
   const beltEnd = last - 20
   return {
@@ -144,10 +177,11 @@ export function hall(stations: Station[], apron = 0): Hall {
       box(L, R, back - 8, back, 0, 84, ['wall-t', 'wall-l', 'wall-r']),
       windows.join(''),
       box(beltStart, beltEnd, 0, 24, -2, 2, ['belt-t', 'belt-s', 'belt-s']),
-      `<polyline class="belt-run" points="${at([[beltStart, 12, 2], [beltEnd, 12, 2]])}"/>`,
+      `<polyline class="belt-run${isBusy ? ' moving' : ''}" points="${at([[beltStart, 12, 2], [beltEnd, 12, 2]])}"/>`,
       returns,
       spine.map((station, index) => machine(station, placeOf(index), -44)).join(''),
       branches.map((station, index) => machine(station, branchAt(index), BRANCH_Y)).join(''),
+      cargo,
     ].join(''),
   }
 }
@@ -212,7 +246,7 @@ export function worksSvg(lamp: Lamp, isLive: boolean): string {
 // `--name` colors are set by whoever draws the hall, so one drawing serves the
 // pane's night hall and the backdrop in both modes.
 export const HALL_STYLE = [
-  '.slab-t{fill:var(--floor)}.slab-l{fill:var(--floor-l)}.slab-r{fill:var(--floor-r)}',
+  '.glow{opacity:0}.slab-t{fill:var(--floor)}.slab-l{fill:var(--floor-l)}.slab-r{fill:var(--floor-r)}',
   '.wall-t{fill:var(--wall-t)}.wall-l{fill:var(--wall)}.wall-r{fill:var(--floor-l)}',
   '.win{fill:var(--window)}.belt-t{fill:var(--belt)}.belt-s{fill:var(--floor-r)}',
   '.belt-run{fill:none;stroke:var(--dash);stroke-width:2;stroke-dasharray:4 14}',
@@ -227,25 +261,50 @@ const NIGHT =
   '--floor:#26282c;--floor-l:#1d1e21;--floor-r:#141517;--wall:#2c2e32;--wall-t:#3b3e43;--window:#d7c7aa;--belt:#141517;' +
   '--dash:#696e76;--path:#6d7177;--cell-t:#cfd4da;--cell-l:#949aa2;--cell-r:#727780;--ink:#2b2e32;--lamp:#7d8187;--mark:#b7bdc5;--word:#dfe2e6'
 
+// What a lamp says while an order is drawn, as Factory Hub draws it: lit blocks
+// have work behind them, green runs, sand calls a person, red stopped.
+const LIT = [
+  '.station.pending,.station.previous,.station.queued{--cell-t:#4b4f55;--cell-l:#3b3e43;--cell-r:#33363a;--ink:#9ba0a7;--mark:#7d8187;--word:#a4a8ae;--lamp:#52565b}',
+  '.station.running{--cell-t:#f3f4f6;--lamp:#64dba0;--word:#fff}.station.running .glow{fill:#64dba0;opacity:.2}',
+  '.station.waiting,.station.findings{--cell-t:#ecd9b4;--cell-l:#b3a58b;--cell-r:#8f846f;--lamp:#f4c572}',
+  '.station.waiting{--word:#ffdfaa}.station.waiting .glow{fill:#f4c572;opacity:.28}',
+  '.station.failed,.station.stopped{--cell-t:#e0bab5;--cell-l:#a58783;--cell-r:#826a67;--lamp:#f18683}',
+  '.station.running .lamp,.station.waiting .lamp,.station.failed .lamp,.station.stopped .lamp{r:5.5px}',
+  '.plan{fill:#ffce74;fill-opacity:.12;stroke:#ffdfaa;stroke-width:1.2;stroke-dasharray:3 3}',
+  '.hull{fill:#f3f1ee}.trim{fill:#f1a24f}.port{fill:#3b3e43}.fire{fill:#ffce74}.flying{transform:translateY(-70px)}',
+].join('')
+// Motion is for an order that is known to be moving right now.
+const MOTION = [
+  '.moving{animation:flow .9s linear infinite}.station.running .lamp{animation:blink 1.6s ease-in-out infinite}',
+  '.station.waiting .glow{animation:breathe 2.4s ease-in-out infinite}',
+  '@keyframes flow{to{stroke-dashoffset:-18}}@keyframes blink{50%{opacity:.35}}@keyframes breathe{50%{opacity:.1}}',
+].join('')
+const LIFTOFF =
+  '.flying{animation:lift 5s cubic-bezier(.5,0,.3,1) 1}@keyframes lift{0%,20%{transform:none}100%{transform:translateY(-70px)}}'
+const STILL = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
+
+const MAX_HALLS = 12
 const halls = new Map<string, string>()
 
 /** The pane's picture of the line, on its own dark ground in either mode. */
-export function hallSvg(stations: Station[]): string {
-  const key = JSON.stringify(stations)
+export function hallSvg(stations: Station[], workpiece?: Workpiece, isMoving = false): string {
+  const key = JSON.stringify([stations, workpiece, isMoving])
   let drawn = halls.get(key)
   if (drawn === undefined) {
-    const { markup, left, top, width, height } = hall(stations)
+    const { markup, left, top, width, height } = hall(stations, 0, workpiece)
+    const style = [`svg{${NIGHT}}`, HALL_STYLE, LIT, isMoving ? MOTION : '', workpiece?.isFlying ? LIFTOFF : '', STILL]
     drawn =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[left, top, width, height].map(n).join(' ')}">` +
-      `<style>svg{${NIGHT}}${HALL_STYLE}</style>${markup}</svg>`
-    halls.clear()
+      `<style>${style.join('')}</style>${markup}</svg>`
+    if (halls.size >= MAX_HALLS) halls.clear()
     halls.set(key, drawn)
   }
   return drawn
 }
 
 export function hallAlt(stations: Station[]): string {
-  const names = stations.filter(station => !station.isBranch).map(station => station.name)
-  const beside = stations.filter(station => station.isBranch).map(station => station.name)
+  const say = ({ name, status }: Station) => (status === undefined || status === 'pending' ? name : `${name} (${status})`)
+  const names = stations.filter(station => !station.isBranch).map(say)
+  const beside = stations.filter(station => station.isBranch).map(say)
   return `Factory hall with the line ${names.join(', ')}${beside.length > 0 ? `; ${beside.join(', ')} beside the belt` : ''}`
 }

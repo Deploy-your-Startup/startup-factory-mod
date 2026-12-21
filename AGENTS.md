@@ -2,12 +2,13 @@
 
 Claude Code mod (function-hooks plugin) that renders the startup-factory dashboard.
 
-- `hooks/register.tsx` — the hooks module: registry parsing, git/kubectl/http checks, the `Pane` render, the factory look
-- `hooks/line.ts` — reads the stations of a `factory.yaml`'s feature workflow, or falls back to the standard line
+- `hooks/register.tsx` — the hooks module: registry parsing, git/kubectl/http checks, the `Pane` render, the call above the prompt, the factory look
+- `hooks/orders.ts` — reads the Hub's orders through `startup factory runs`; checks every field, never writes
+- `hooks/line.ts` — crew and icon names, and the standard line the backdrop shows
 - `hooks/hall.ts` — the isometric hall and the small works, as SVG; follows Factory Hub's `hall.mjs` and its ADR 0005
 - `hooks/scene.ts` — the hall as backdrop, one generated SVG; keep it faint and still
 - `hooks/make-colors.*` — palette builder copied unchanged from Claude Code's `plugin-authoring` skill; never edit
-- `types/index.d.ts` — the `$.state` contract (`startup-factory.board`)
+- `types/index.d.ts` — the `$.state` contract (`startup-factory.board`, `startup-factory.orders`)
 - `hooks/*.test.tsx` — tests run by `claude plugin test .`
 - `.claude-plugin/marketplace.json` — makes this repo its own marketplace
 

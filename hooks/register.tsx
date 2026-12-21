@@ -1,11 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
-import type { Board, Cluster, Project, Site } from '../types'
+import type { Board, Cluster, Order, Project, Site, StationStatus, Visit } from '../types'
 import { makeColors } from './make-colors.js'
 import { hallAlt, hallSvg, worksSvg } from './hall'
 import type { Lamp } from './hall'
-import { readLine, STANDARD_LINE } from './line'
+import {
+  callsForYou, hideCall, isActive, pollOrders, readOrders, refreshOrders, selectOrder, selectStation, shownOrder, workpieceOf,
+} from './orders'
 import { FACTORY_SCENE, SCENE, SCENE_ALT } from './scene'
 
 const PANE = 'startup-factory'
@@ -217,10 +219,6 @@ async function refresh($: EngineInterface): Promise<void> {
       await update($, board, b => ({ ...b, root: null, error: 'No projects.yaml found in this workspace.' }))
       return
     }
-    const line = await $.fs
-      .read(`${root}/factory.yaml`)
-      .then(readLine)
-      .catch(() => STANDARD_LINE)
     const registry = parseRegistry(await $.fs.read(`${root}/projects.yaml`))
     const previous = new Map(current.projects.map(p => [p.name, p]))
     const toProject = (kind: Project['kind']) => (entry: Entry): Project => ({
@@ -243,7 +241,7 @@ async function refresh($: EngineInterface): Promise<void> {
       listed.map(p => readGit($, root, p).catch(() => p)),
     )
     const now = await $.clock.now()
-    await update($, board, b => ({ ...b, root, line, projects, refreshedAt: now, error: undefined }))
+    await update($, board, b => ({ ...b, root, projects, refreshedAt: now, error: undefined }))
     await showStatus($)
   } finally {
     await update($, board, b => ({ ...b, isBusy: false }))
@@ -273,13 +271,27 @@ async function runChecks($: EngineInterface): Promise<void> {
   await showStatus($)
 }
 
+function refreshAll($: EngineInterface): void {
+  quietly(refresh($))
+  quietly(
+    findRoot($)
+      .then(root => (root === null ? undefined : refreshOrders($, root, true)))
+      .then(() => showStatus($)),
+  )
+}
+
 async function showStatus($: EngineInterface): Promise<void> {
   const { projects } = await read($, board)
   const startups = projects.filter(p => p.kind === 'startup')
   const live = startups.filter(isLive).length
   const broken = projects.filter(p => health(p) === 'bad').length
   const dirty = projects.filter(p => (p.dirty ?? 0) > 0).length
+  const orders = await readOrders($)
+  const waiting = callsForYou(orders).length
+  const running = orders.problem ? 0 : orders.list.filter(o => o.status === 'running' || o.status === 'queued').length
   const parts = [`Factory ${live}/${startups.length} live`]
+  if (waiting > 0) parts.push(`${waiting} waiting for you`)
+  if (running > 0) parts.push(`${running} running`)
   if (dirty > 0) parts.push(`${dirty} dirty`)
   if (broken > 0) parts.push(`${broken} down`)
   $.ui.status(parts.join(' · '))
@@ -320,6 +332,24 @@ function byHealth(x: Project, y: Project): number {
   return HEALTH_RANK[health(x)] - HEALTH_RANK[health(y)]
 }
 
+const STATE_COLOR: Partial<Record<StationStatus | Order['status'], string>> = {
+  running: 'success', waiting: 'warning', findings: 'warning', failed: 'error', stopped: 'error',
+}
+const STATE_WORD: Record<StationStatus | Order['status'], string> = {
+  pending: 'not visited yet', previous: 'visited in an earlier round', queued: 'queued', running: 'working',
+  waiting: 'waiting for you', passed: 'done', findings: 'findings, back to rework', failed: 'failed',
+  stopped: 'stopped', completed: 'completed',
+}
+const REQUEST_WORD: Record<string, string> = { approval: 'your approval', budget: 'a higher budget', decision: 'your decision' }
+
+function lasted(visit: Visit, now: number): string {
+  if (visit.startedAt === null) return ''
+  const seconds = Math.max(0, Math.round(((visit.finishedAt ?? now) - visit.startedAt) / 1000))
+  const minutes = Math.floor(seconds / 60)
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`
+}
+
 function lampOf(p: Project): Lamp {
   return p.site.state === 'checking' || p.cluster.state === 'checking' ? 'checking' : health(p)
 }
@@ -331,7 +361,8 @@ export const register: Register = (on, options) => {
       name: 'factory',
       description: 'Open the startup factory dashboard (all startups and their state)',
     })
-    if ((await findRoot($)) !== null) {
+    const root = await findRoot($)
+    if (root !== null) {
       if (options.theme !== false) {
         const unpainted = FACTORY_PROBLEMS.find(line => line.startsWith("Desktop won't paint"))
         if (unpainted !== undefined) $.ui.toast(unpainted)
@@ -342,6 +373,7 @@ export const register: Register = (on, options) => {
       void $.ui.open({ id: PANE, title: TITLE })
       quietly(refresh($).then(() => runChecks($)))
       $.clock.every(GIT_EVERY_MS, () => quietly(refresh($)))
+      pollOrders($, root, () => showStatus($))
     }
     return started
   })
@@ -359,6 +391,29 @@ export const register: Register = (on, options) => {
     return done
   })
 
+  // An order that waits for a person is easy to miss behind other work.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const [call, ...more] = callsForYou(await readOrders($))
+    if (call === undefined || e.props.hasSurvey) return next(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
+        <Box flexShrink={1}>
+          <Text wrap="truncate-end">
+            <Text color="warning">● </Text>
+            <Text bold>{call.project || 'An order'}</Text>
+            {` waits for ${REQUEST_WORD[call.request?.kind ?? ''] ?? 'your answer'} at ${call.stationLabel}`}
+            {more.length > 0 && <Text dimColor>{` · ${more.length} more`}</Text>}
+          </Text>
+        </Box>
+        <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+          {call.url && <Link href={call.url}>Open in Hub</Link>}
+          <Button key="hide-call" label="Hide" onPress={() => void hideCall($, call).then(() => showStatus($))} />
+        </Box>
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
     if (e.props.scene !== SCENE || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const { Svg } = $.ui.resolve(e)
@@ -370,6 +425,7 @@ export const register: Register = (on, options) => {
     // The terminal draws no Svg: there the line and the works are words.
     const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const b = await read($, board)
+    const orders = await readOrders($)
     const now = await $.clock.now()
 
     const startups = b.projects.filter(p => p.kind === 'startup').sort(byHealth)
@@ -389,6 +445,7 @@ export const register: Register = (on, options) => {
           <Text bold>
             {live.length}/{startups.length} live
           </Text>
+          {callsForYou(orders).length > 0 && <Text color="warning">● {callsForYou(orders).length} waiting for you</Text>}
           <Box flexDirection="row" gap={1}>
             {down > 0 && <Text color="error">● {down} down</Text>}
             {toCheck > 0 && <Text color="warning">● {toCheck} to check</Text>}
@@ -447,6 +504,15 @@ export const register: Register = (on, options) => {
       )
     }
 
+    const orderOf = (p: Project) => {
+      const order = orders.problem ? undefined : orders.list.find(o => o.project === p.name && isActive(o.status))
+      return order && (
+        <Text color={STATE_COLOR[order.status]} wrap="truncate-end">
+          Order {STATE_WORD[order.status]} · {order.stationLabel}
+        </Text>
+      )
+    }
+
     // One startup, one works: its lamp says how it is before any word does.
     const startup = (p: Project) => {
       const state = health(p)
@@ -469,6 +535,7 @@ export const register: Register = (on, options) => {
             {site(p)}
             {pods(p)}
             {git(p)}
+            {orderOf(p)}
             {problem && (
               <Text color="error" wrap="truncate-end">
                 {problem}
@@ -502,9 +569,116 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    // A board written before this version holds no line yet.
-    const line = b.line ?? STANDARD_LINE
-    const decisions = line.stations.filter(s => s.crew === 'human' || s.crew === 'pair').map(s => s.name)
+    const shown = shownOrder(orders)
+    const detail = shown && orders.detail?.id === shown.id && orders.detail.stations.length > 0 ? orders.detail : undefined
+    // Nothing moves that is not known to be moving: a Hub out of reach is a still picture.
+    const isMoving = detail !== undefined && isActive(detail.status) && !orders.problem
+    const station =
+      detail?.stations.find(s => s.id === orders.selectedStation) ??
+      detail?.stations.find(s => s.status === 'waiting' || s.status === 'running' || s.status === 'stopped') ??
+      detail?.stations.findLast(s => s.status === 'passed' && !s.isBranch)
+    const visits = detail?.visits.filter(v => v.station === station?.id).reverse() ?? []
+
+    const visit = (v: Visit) => {
+      const goods = (label: string, list: string[], revision?: string) => {
+        const items = [...list, revision && `revision ${revision.slice(0, 7)}`].filter(Boolean)
+        return items.length > 0 && (
+          <Text wrap="wrap">
+            <Text dimColor>{label} </Text>
+            {items.join(', ')}
+          </Text>
+        )
+      }
+      return (
+        <Box key={`visit-${v.id}`} flexDirection="column" marginTop={1}>
+          <Text wrap="wrap">
+            <Text color={STATE_COLOR[v.status]}>
+              Round {v.round}: {STATE_WORD[v.status]}
+            </Text>
+            <Text dimColor>{[lasted(v, now), v.model].filter(Boolean).map(part => ` · ${part}`).join('')}</Text>
+          </Text>
+          {goods('In', v.inputs, v.inputRevision)}
+          {v.summary !== '' && <Text wrap="wrap">{v.summary}</Text>}
+          {goods('Out', v.outputs, v.outputRevision)}
+        </Box>
+      )
+    }
+
+    const orderPanel = shown && detail && (
+      <Box flexDirection="column" marginBottom={1}>
+        {Svg ? (
+          <Svg source={hallSvg(detail.stations, workpieceOf(detail), isMoving)} alt={hallAlt(detail.stations)} />
+        ) : (
+          <Text wrap="wrap">
+            {detail.stations
+              .filter(s => !s.isBranch)
+              .map(s => (s.status && STATE_COLOR[s.status] ? `${s.name} (${s.status})` : s.name))
+              .join(' → ')}
+          </Text>
+        )}
+        <Box flexDirection="row" justifyContent="space-between" gap={2}>
+          <Text bold wrap="truncate-end">
+            {shown.project || 'Order'}
+          </Text>
+          <Text color={orders.problem ? undefined : STATE_COLOR[detail.status]} dimColor={orders.problem !== undefined}>
+            {detail.isReady ? 'result ready' : STATE_WORD[detail.status]}
+          </Text>
+        </Box>
+        <Text wrap="wrap">{shown.title}</Text>
+        {shown.request && shown.request.summary !== '' && (
+          <Text color="warning" wrap="wrap">
+            {shown.request.summary}
+          </Text>
+        )}
+        {detail.error && (
+          <Text color="error" wrap="wrap">
+            {detail.error}
+          </Text>
+        )}
+        <Box flexDirection="row" gap={2}>
+          {shown.url && <Link href={shown.url}>Open in Hub</Link>}
+          {detail.pullRequest && <Link href={detail.pullRequest}>Pull request</Link>}
+        </Box>
+        <Box flexDirection="row" flexWrap="wrap" gap={1} marginTop={1}>
+          {detail.stations.map(s => (
+            <Button key={`station-${s.id}`} dimColor={s.id !== station?.id} onPress={() => void selectStation($, s.id)}>
+              <Text color={STATE_COLOR[s.status ?? 'pending']}>{s.status === 'pending' || s.status === 'previous' ? '○' : '●'}</Text> {s.name}
+            </Button>
+          ))}
+        </Box>
+        {station && visits.length === 0 && (
+          <Text dimColor>
+            {station.name}: {STATE_WORD[station.status ?? 'pending']}
+          </Text>
+        )}
+        {visits.slice(0, 3).map(visit)}
+        {visits.length > 3 && <Text dimColor>{visits.length - 3} earlier rounds in the Hub</Text>}
+      </Box>
+    )
+
+    const orderRow = (o: Order) => (
+      <Box key={`row-${o.id}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
+        <Box flexDirection="column" flexShrink={1}>
+          <Text wrap="truncate-end">
+            <Text color={orders.problem ? undefined : STATE_COLOR[o.status]}>● </Text>
+            {o.title}
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {[o.project, `${STATE_WORD[o.status]}${o.status === 'completed' ? '' : ` at ${o.stationLabel}`}`, o.createdAt !== null && ago(now - o.createdAt)]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+        </Box>
+        <Box flexShrink={0}>
+          <Button
+            key={`order-${o.id}`}
+            label={o.id === orders.selected ? 'Close' : 'Show'}
+            onPress={() => b.root !== null && void selectOrder($, b.root, o.id)}
+          />
+        </Box>
+      </Box>
+    )
+
     const toolingNotes = [
       String(tooling.length),
       count(tooling, 'warn') > 0 && `${count(tooling, 'warn')} behind`,
@@ -513,21 +687,7 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column">
-        {b.root !== null && (
-          <Box flexDirection="column" marginBottom={1}>
-            {Svg ? (
-              <Svg source={hallSvg(line.stations)} alt={hallAlt(line.stations)} />
-            ) : (
-              <Text wrap="wrap">
-                {line.stations.filter(s => !s.isBranch).map(s => s.name).join(' → ')}
-              </Text>
-            )}
-            <Text dimColor wrap="wrap">
-              {line.source === 'factory.yaml' ? 'Line from factory.yaml' : 'Standard line'}
-              {decisions.length > 0 && ` · you work at ${decisions.join(' and ')}`}
-            </Text>
-          </Box>
-        )}
+        {orderPanel}
 
         <Box flexDirection="row" justifyContent="space-between" gap={2}>
           {figure(live.length, 'live')}
@@ -538,13 +698,28 @@ export const register: Register = (on, options) => {
         </Box>
 
         <Box flexDirection="row" alignItems="center" gap={1} marginTop={1}>
-          <Button key="refresh" label="Refresh" onPress={() => void refresh($)} />
+          <Button key="refresh" label="Refresh" onPress={() => refreshAll($)} />
           <Button key="clusters" label="Run checks" onPress={() => void runChecks($)} />
           <Text dimColor>{b.isBusy ? 'reading…' : b.refreshedAt !== null ? ago(now - b.refreshedAt) : ''}</Text>
         </Box>
 
         {b.error && <Text color="error">{b.error}</Text>}
         {b.projects.length === 0 && !b.error && <Text dimColor>Reading registry…</Text>}
+
+        {(orders.list.length > 0 || orders.problem) && heading('Orders')}
+        {orders.problem && (
+          <Box marginBottom={orders.list.length > 0 ? 1 : 0}>
+            <Text dimColor wrap="wrap">
+              {orders.list.length > 0 && orders.detailedAt !== null && `Not live, last read ${ago(now - orders.detailedAt)}. `}
+              {orders.problem}
+            </Text>
+          </Box>
+        )}
+        {orders.list.length > 0 && (
+          <Box flexDirection="column" gap={1}>
+            {orders.list.slice(0, 5).map(orderRow)}
+          </Box>
+        )}
 
         {live.length > 0 && heading('Live', `${live.length} of ${startups.length} startups`)}
         {live.map(startup)}
