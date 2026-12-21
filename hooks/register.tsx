@@ -3,6 +3,9 @@ import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
 import type { Board, Cluster, Project, Site } from '../types'
 import { makeColors } from './make-colors.js'
+import { hallAlt, hallSvg, worksSvg } from './hall'
+import type { Lamp } from './hall'
+import { readLine, STANDARD_LINE } from './line'
 import { FACTORY_SCENE, SCENE, SCENE_ALT } from './scene'
 
 const PANE = 'startup-factory'
@@ -12,34 +15,34 @@ const GIT_EVERY_MS = 2 * 60 * 1000
 const EMPTY: Board = { root: null, projects: [], refreshedAt: null, isBusy: false }
 const board = atom({ plugin: 'startup-factory', key: 'board' } as const, EMPTY)
 
-// The factory look: brushed steel with safety orange, over the factory floor
-// that hooks/scene.ts draws.
-// Day is the drafting table, night is the shop floor after hours.
+// The factory look, in the colors of https://deploy-your-startup.com/ai-factory/:
+// matte anthracite with one warm yellow, over the hall that hooks/scene.ts
+// draws. Day is the same hall in warm grey.
 const { theme: FACTORY_COLORS, problems: FACTORY_PROBLEMS } = makeColors({
   label: 'Startup Factory',
-  roles: { accent: '#e8590c', danger: '#c92a2a', success: '#2b8a3e', warning: '#d49a00', pro: '#5f6fd6' },
+  roles: { accent: '#ffce74', danger: '#f18683', success: '#64dba0', warning: '#f4c572', pro: '#9cbedc' },
   light: {
     gray: {
       anchors: {
-        'surface-0': '#e3e7eb',
-        'surface-1': '#eceff2',
-        'surface-2': '#f5f7f9',
-        'text-primary': '#1a2129',
-        'text-secondary': '#3d4852',
-        'text-muted': '#55616d',
+        'surface-0': '#efece6',
+        'surface-1': '#f5f3ee',
+        'surface-2': '#faf9f6',
+        'text-primary': '#1d1f22',
+        'text-secondary': '#43464b',
+        'text-muted': '#5b5e63',
       },
     },
   },
   dark: {
     gray: {
       anchors: {
-        'surface-0': '#14181d',
-        'surface-1': '#1a2026',
-        'surface-2': '#20272e',
-        'surface-3': '#252d35',
-        'text-primary': '#e8edf2',
-        'text-secondary': '#c2cbd4',
-        'text-muted': '#9ba7b3',
+        'surface-0': '#18191b',
+        'surface-1': '#1c1e21',
+        'surface-2': '#222427',
+        'surface-3': '#27292d',
+        'text-primary': '#eceef0',
+        'text-secondary': '#c3c7cd',
+        'text-muted': '#a4a9b0',
       },
     },
   },
@@ -47,9 +50,11 @@ const { theme: FACTORY_COLORS, problems: FACTORY_PROBLEMS } = makeColors({
 
 const FACTORY_LOOK: ThemeSetArgs = {
   colors: FACTORY_COLORS,
-  // Panels stay frosted enough to read on; the works show between them.
+  // Panels stay frosted enough to read on; the hall shows between them.
   backdrop: { scene: SCENE, glass: { blur: 10, opacity: 0.82 } },
 }
+// Tool calls are lettered like the signs on the factory floor.
+const FACTORY_STYLE: ThemeSetArgs = { ...FACTORY_LOOK, style: { ToolUse: { fontFamily: ['code'] } } }
 
 // Background work outlives the hook that started it (a reload, a session's
 // end): a refusal then is nobody's to handle.
@@ -59,9 +64,14 @@ function quietly(work: Promise<unknown>): void {
 
 async function paint($: EngineInterface): Promise<void> {
   try {
-    await $.theme.set(FACTORY_LOOK)
+    await $.theme.set(FACTORY_STYLE)
   } catch {
-    // No $.theme on this engine: keep the app's own look.
+    try {
+      // An engine that takes no `style` still paints the rest.
+      await $.theme.set(FACTORY_LOOK)
+    } catch {
+      // No $.theme on this engine: keep the app's own look.
+    }
   }
 }
 
@@ -207,6 +217,10 @@ async function refresh($: EngineInterface): Promise<void> {
       await update($, board, b => ({ ...b, root: null, error: 'No projects.yaml found in this workspace.' }))
       return
     }
+    const line = await $.fs
+      .read(`${root}/factory.yaml`)
+      .then(readLine)
+      .catch(() => STANDARD_LINE)
     const registry = parseRegistry(await $.fs.read(`${root}/projects.yaml`))
     const previous = new Map(current.projects.map(p => [p.name, p]))
     const toProject = (kind: Project['kind']) => (entry: Entry): Project => ({
@@ -229,7 +243,7 @@ async function refresh($: EngineInterface): Promise<void> {
       listed.map(p => readGit($, root, p).catch(() => p)),
     )
     const now = await $.clock.now()
-    await update($, board, b => ({ ...b, root, projects, refreshedAt: now, error: undefined }))
+    await update($, board, b => ({ ...b, root, line, projects, refreshedAt: now, error: undefined }))
     await showStatus($)
   } finally {
     await update($, board, b => ({ ...b, isBusy: false }))
@@ -265,9 +279,9 @@ async function showStatus($: EngineInterface): Promise<void> {
   const live = startups.filter(isLive).length
   const broken = projects.filter(p => health(p) === 'bad').length
   const dirty = projects.filter(p => (p.dirty ?? 0) > 0).length
-  const parts = [`🏭 ${live}/${startups.length} live`]
+  const parts = [`Factory ${live}/${startups.length} live`]
   if (dirty > 0) parts.push(`${dirty} dirty`)
-  if (broken > 0) parts.push(`⚠ ${broken} down`)
+  if (broken > 0) parts.push(`${broken} down`)
   $.ui.status(parts.join(' · '))
 }
 
@@ -280,12 +294,6 @@ function ago(ms: number): string {
   const days = Math.round(hours / 24)
   if (days < 30) return `${days} ${days === 1 ? 'day' : 'days'} ago`
   return `${Math.round(days / 30)} mo ago`
-}
-
-function bar(running: number, total: number, cells = 8): string {
-  if (total === 0) return '▱'.repeat(cells)
-  const filled = Math.round((running / total) * cells)
-  return '▰'.repeat(filled) + '▱'.repeat(cells - filled)
 }
 
 type Health = 'ok' | 'warn' | 'bad' | 'idle'
@@ -305,7 +313,16 @@ function health(p: Project): Health {
 }
 
 const HEALTH_COLOR = { ok: 'success', warn: 'warning', bad: 'error', idle: 'subtle' } as const
+const HEALTH_WORD = { ok: 'Live', warn: 'Check', bad: 'Down', idle: 'Building' } as const
 const HEALTH_RANK = { bad: 0, warn: 1, ok: 2, idle: 3 } as const
+
+function byHealth(x: Project, y: Project): number {
+  return HEALTH_RANK[health(x)] - HEALTH_RANK[health(y)]
+}
+
+function lampOf(p: Project): Lamp {
+  return p.site.state === 'checking' || p.cluster.state === 'checking' ? 'checking' : health(p)
+}
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
@@ -350,204 +367,200 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Link } = $.ui.resolve(e)
+    // The terminal draws no Svg: there the line and the works are words.
+    const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const b = await read($, board)
     const now = await $.clock.now()
-    const width = Math.max(30, e.props.bodyColumns ?? 60)
 
-    const name = (p: Project, bold = true) =>
-      p.repo ? <Link href={p.repo}>{p.name}</Link> : <Text bold={bold}>{p.name}</Text>
+    const startups = b.projects.filter(p => p.kind === 'startup').sort(byHealth)
+    const live = startups.filter(isLive)
+    const building = startups.filter(p => !isLive(p))
+    const tooling = b.projects.filter(p => p.kind === 'tooling')
+    const count = (list: Project[], state: Health) => list.filter(p => health(p) === state).length
+    const dirtyIn = (list: Project[]) => list.filter(p => (p.dirty ?? 0) > 0).length
+    const dirty = dirtyIn(b.projects)
+    const down = count(b.projects, 'bad')
+    const toCheck = count(b.projects, 'warn')
 
-    const gitLine = (p: Project) => {
-      if (!p.isCloned) return <Text dimColor italic>not cloned</Text>
+    // Minimized on the desktop app: the numbers alone, no controls.
+    if (e.props.placement === 'widget') {
+      return (
+        <Box flexDirection="column" paddingX={1}>
+          <Text bold>
+            {live.length}/{startups.length} live
+          </Text>
+          <Box flexDirection="row" gap={1}>
+            {down > 0 && <Text color="error">● {down} down</Text>}
+            {toCheck > 0 && <Text color="warning">● {toCheck} to check</Text>}
+            {dirty > 0 && <Text dimColor>{dirty} dirty</Text>}
+            {down + toCheck + dirty === 0 && <Text color="success">● all clear</Text>}
+          </Box>
+        </Box>
+      )
+    }
+
+    const git = (p: Project) => {
+      if (!p.isCloned) return <Text dimColor>not cloned</Text>
+      const changes = [
+        (p.dirty ?? 0) > 0 && `${p.dirty} changed`,
+        (p.ahead ?? 0) > 0 && `↑${p.ahead}`,
+        (p.behind ?? 0) > 0 && `↓${p.behind}`,
+      ].filter(Boolean)
       return (
         <Box flexDirection="row" gap={1}>
-          <Text color="suggestion">⎇ {p.branch ?? '?'}</Text>
-          {(p.dirty ?? 0) > 0 && <Text color="warning">✎{p.dirty}</Text>}
-          {(p.ahead ?? 0) > 0 && <Text color="claude">↑{p.ahead}</Text>}
-          {(p.behind ?? 0) > 0 && <Text color="warning">↓{p.behind}</Text>}
-          {!p.dirty && !p.ahead && !p.behind && <Text color="success">✓</Text>}
-          {p.lastCommitAt !== undefined && <Text dimColor>· {ago(now - p.lastCommitAt)}</Text>}
+          <Text dimColor wrap="truncate-end">
+            {p.branch ?? '?'}
+            {p.lastCommitAt !== undefined && ` · ${ago(now - p.lastCommitAt)}`}
+          </Text>
+          {changes.length > 0 && <Text color="warning">{changes.join(' ')}</Text>}
+        </Box>
+      )
+    }
+
+    const site = (p: Project) => {
+      if (!p.url) return null
+      const s = p.site
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Link href={p.url}>{hostOf(p.url)}</Link>
+          {s.state === 'ok' && (
+            <Text color={s.status >= 500 ? 'error' : s.status >= 400 ? 'warning' : undefined} dimColor={s.status < 400}>
+              {s.status} · {Math.round(s.ms)} ms
+            </Text>
+          )}
+          {s.state === 'checking' && <Text dimColor>checking…</Text>}
+          {s.state === 'error' && <Text color="error">offline</Text>}
         </Box>
       )
     }
 
     const pods = (p: Project) => {
       const c = p.cluster
-      if (c.state === 'ok') {
-        const color = c.running === c.total ? 'success' : 'warning'
-        return (
-          <Text color={color}>
-            {bar(c.running, c.total)} {c.running}/{c.total}
-          </Text>
-        )
-      }
-      if (c.state === 'checking') return <Text color="claude">◌ checking cluster…</Text>
-      if (c.state === 'error') return <Text color="error">✗ cluster unreachable</Text>
-      return <Text dimColor>☸ {p.context}</Text>
-    }
-
-    const site = (p: Project) => {
-      if (!p.url) return null
-      const s = p.site
-      const status =
-        s.state === 'ok' ? (
-          <Text color={s.status >= 500 ? 'error' : s.status >= 400 ? 'warning' : 'success'}>
-            {s.status} · {Math.round(s.ms)} ms
-          </Text>
-        )
-        : s.state === 'checking' ? <Text color="claude">◌</Text>
-        : s.state === 'error' ? <Text color="error">offline</Text>
-        : null
+      if (!p.context || c.state === 'unknown') return null
+      if (c.state === 'checking') return <Text dimColor>checking pods…</Text>
+      if (c.state === 'error') return <Text color="error">cluster unreachable</Text>
+      const isReady = c.total > 0 && c.running === c.total
       return (
-        <Box flexDirection="row" gap={1}>
-          <Text>🌐</Text>
-          <Link href={p.url}>{hostOf(p.url)}</Link>
-          {status}
-        </Box>
+        <Text color={isReady ? undefined : 'warning'} dimColor={isReady}>
+          {c.running}/{c.total} pods ready
+        </Text>
       )
     }
 
-    const card = (p: Project) => {
+    // One startup, one works: its lamp says how it is before any word does.
+    const startup = (p: Project) => {
       const state = health(p)
+      const problem = p.site.state === 'error' ? p.site.message : p.cluster.state === 'error' ? p.cluster.message : undefined
       return (
-        <Box
-          key={p.name}
-          flexDirection="column"
-          borderStyle="round"
-          borderColor={HEALTH_COLOR[state]}
-          paddingX={1}
-          marginBottom={1}
-        >
-          <Box flexDirection="row" justifyContent="space-between">
-            <Box flexDirection="row" gap={1}>
-              <Text color={HEALTH_COLOR[state]}>●</Text>
-              {name(p)}
+        <Box key={p.name} flexDirection="row" gap={2} marginBottom={1}>
+          {Svg && (
+            <Box flexShrink={0}>
+              <Svg source={worksSvg(lampOf(p), isLive(p) && state !== 'bad')} alt={`${p.name}: ${HEALTH_WORD[state]}`} width={58} height={58} />
             </Box>
-            <Text backgroundColor={HEALTH_COLOR[state]} color="inverseText" bold>
-              {state === 'bad' ? ' DOWN ' : state === 'warn' ? ' CHECK ' : ' LIVE '}
-            </Text>
+          )}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Box flexDirection="row" justifyContent="space-between" gap={1}>
+              <Box flexDirection="row" gap={1}>
+                {!Svg && <Text color={HEALTH_COLOR[state]}>●</Text>}
+                {p.repo ? <Link href={p.repo}>{p.name}</Link> : <Text bold>{p.name}</Text>}
+              </Box>
+              {state !== 'idle' && <Text color={HEALTH_COLOR[state]}>{HEALTH_WORD[state]}</Text>}
+            </Box>
+            {site(p)}
+            {pods(p)}
+            {git(p)}
+            {problem && (
+              <Text color="error" wrap="truncate-end">
+                {problem}
+              </Text>
+            )}
           </Box>
-          {site(p)}
-          {p.context && pods(p)}
-          {gitLine(p)}
-          {p.lastCommit && (
-            <Text dimColor wrap="truncate-end">
-              “{p.lastCommit}”
-            </Text>
-          )}
-          {p.site.state === 'error' && (
-            <Text color="error" dimColor wrap="truncate-end">
-              {p.site.message}
-            </Text>
-          )}
-          {p.cluster.state === 'error' && (
-            <Text color="error" dimColor wrap="truncate-end">
-              {p.cluster.message}
-            </Text>
-          )}
         </Box>
       )
     }
 
-    const line = (p: Project) => (
-      <Box key={p.name} flexDirection="column" marginBottom={0}>
-        <Box flexDirection="row" gap={1}>
-          <Text color={p.isCloned ? 'subtle' : 'inactive'}>○</Text>
-          {name(p, false)}
-        </Box>
-        <Box paddingLeft={2}>{gitLine(p)}</Box>
+    const tool = (p: Project) => (
+      <Box key={p.name} flexDirection="row" justifyContent="space-between" gap={2}>
+        {p.repo ? <Link href={p.repo}>{p.name}</Link> : <Text>{p.name}</Text>}
+        {git(p)}
       </Box>
     )
 
-    const heading = (icon: string, label: string, count?: string) => (
+    const heading = (label: string, note?: string) => (
       <Box flexDirection="row" gap={1} marginTop={1} marginBottom={1}>
-        <Text>{icon}</Text>
-        <Text bold color="claude">
-          {label.toUpperCase()}
-        </Text>
-        {count && <Text dimColor>{count}</Text>}
-        <Text dimColor wrap="truncate-end">
-          {'─'.repeat(width)}
-        </Text>
+        <Text bold>{label}</Text>
+        {note && <Text dimColor>{note}</Text>}
       </Box>
     )
 
-    const tile = (key: string, value: number, label: string, color: string) => (
-      <Box
-        key={key}
-        flexDirection="column"
-        alignItems="center"
-        borderStyle="round"
-        borderColor={value > 0 ? color : 'subtle'}
-        flexGrow={1}
-        paddingX={1}
-      >
-        <Text bold color={value > 0 ? color : 'subtle'}>
+    const figure = (value: number, label: string, color?: string) => (
+      <Box flexDirection="column">
+        <Text bold color={value > 0 ? color : undefined} dimColor={value === 0}>
           {String(value)}
         </Text>
         <Text dimColor>{label}</Text>
       </Box>
     )
 
-    const startups = b.projects.filter(p => p.kind === 'startup')
-    const live = startups
-      .filter(isLive)
-      .sort((x, y) => HEALTH_RANK[health(x)] - HEALTH_RANK[health(y)])
-    const building = startups.filter(p => !isLive(p))
-    const tooling = b.projects.filter(p => p.kind === 'tooling')
-    const dirty = b.projects.filter(p => (p.dirty ?? 0) > 0).length
-    const down = b.projects.filter(p => health(p) === 'bad').length
-    const issues = down + b.projects.filter(p => health(p) === 'warn').length
-
-    // Minimized on the desktop app: the numbers alone, no controls.
-    if (e.props.placement === 'widget') {
-      return (
-        <Box flexDirection="column" paddingX={1}>
-          <Text bold color="claude">
-            🏭 {live.length}/{startups.length} live
-          </Text>
-          <Box flexDirection="row" gap={1}>
-            {down > 0 && <Text color="error">⚠ {down} down</Text>}
-            {issues - down > 0 && <Text color="warning">{issues - down} to check</Text>}
-            {dirty > 0 && <Text color="warning">✎ {dirty} dirty</Text>}
-            {issues === 0 && dirty === 0 && <Text color="success">✓ all clear</Text>}
-          </Box>
-        </Box>
-      )
-    }
+    // A board written before this version holds no line yet.
+    const line = b.line ?? STANDARD_LINE
+    const decisions = line.stations.filter(s => s.crew === 'human' || s.crew === 'pair').map(s => s.name)
+    const toolingNotes = [
+      String(tooling.length),
+      count(tooling, 'warn') > 0 && `${count(tooling, 'warn')} behind`,
+      dirtyIn(tooling) > 0 && `${dirtyIn(tooling)} dirty`,
+    ].filter(Boolean)
 
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between" marginBottom={1}>
-          <Text bold color="claude">
-            🏭 STARTUP FACTORY
-          </Text>
-          <Text dimColor>
-            {b.isBusy ? '◌ loading…' : b.refreshedAt !== null ? `↻ ${ago(now - b.refreshedAt)}` : ''}
-          </Text>
+        {b.root !== null && (
+          <Box flexDirection="column" marginBottom={1}>
+            {Svg ? (
+              <Svg source={hallSvg(line.stations)} alt={hallAlt(line.stations)} />
+            ) : (
+              <Text wrap="wrap">
+                {line.stations.filter(s => !s.isBranch).map(s => s.name).join(' → ')}
+              </Text>
+            )}
+            <Text dimColor wrap="wrap">
+              {line.source === 'factory.yaml' ? 'Line from factory.yaml' : 'Standard line'}
+              {decisions.length > 0 && ` · you work at ${decisions.join(' and ')}`}
+            </Text>
+          </Box>
+        )}
+
+        <Box flexDirection="row" justifyContent="space-between" gap={2}>
+          {figure(live.length, 'live')}
+          {figure(building.length, 'building')}
+          {figure(dirty, 'dirty', 'warning')}
+          {figure(toCheck, 'to check', 'warning')}
+          {figure(down, 'down', 'error')}
         </Box>
 
-        <Box flexDirection="row" gap={1}>
-          {tile('t-live', live.length, 'live', 'success')}
-          {tile('t-build', building.length, 'building', 'suggestion')}
-          {tile('t-dirty', dirty, 'dirty', 'warning')}
-          {tile('t-issues', issues, 'issues', 'error')}
-        </Box>
-
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" label="↻ Refresh" onPress={() => void refresh($)} />
-          <Button key="clusters" label="⚡ Checks" onPress={() => void runChecks($)} />
+        <Box flexDirection="row" alignItems="center" gap={1} marginTop={1}>
+          <Button key="refresh" label="Refresh" onPress={() => void refresh($)} />
+          <Button key="clusters" label="Run checks" onPress={() => void runChecks($)} />
+          <Text dimColor>{b.isBusy ? 'reading…' : b.refreshedAt !== null ? ago(now - b.refreshedAt) : ''}</Text>
         </Box>
 
         {b.error && <Text color="error">{b.error}</Text>}
         {b.projects.length === 0 && !b.error && <Text dimColor>Reading registry…</Text>}
 
-        {live.length > 0 && heading('🚀', 'Live', `${live.length}/${startups.length}`)}
-        {live.map(card)}
-        {building.length > 0 && heading('🧪', 'Building', String(building.length))}
-        {building.map(line)}
-        {tooling.length > 0 && heading('🛠', 'Tooling', String(tooling.length))}
-        {tooling.map(line)}
+        {live.length > 0 && heading('Live', `${live.length} of ${startups.length} startups`)}
+        {live.map(startup)}
+        {building.length > 0 && heading('Building', String(building.length))}
+        {building.map(startup)}
+        {tooling.length > 0 && (
+          <Box flexDirection="row" marginTop={1}>
+            <Button
+              key="tooling"
+              onPress={() => void update($, board, x => ({ ...x, isToolingOpen: !x.isToolingOpen }))}
+            >
+              {b.isToolingOpen ? 'Hide tooling' : 'Show tooling'} <Text dimColor>{toolingNotes.join(' · ')}</Text>
+            </Button>
+          </Box>
+        )}
+        {b.isToolingOpen && tooling.map(tool)}
       </Box>
     )
   })
